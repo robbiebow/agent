@@ -5,11 +5,14 @@
  * - write/edit/bash that modify ~/.pi/agent/{auth,models,settings,mcp}.json need
  *   confirmation, and the file is snapshotted to ~/.pi/agent/snapshots first.
  * - Without a UI (print/RPC mode) both are blocked.
+ * - A bash command that failed twice in a row with identical output is blocked until
+ *   a write/edit happens or it succeeds (see repeat-guard.ts).
  */
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+import { RepeatGuard } from "./repeat-guard.ts";
 import { snapshotFile } from "./snapshot.ts";
 
 export interface Guard {
@@ -101,8 +104,28 @@ export function classifyToolCall(
 
 export default function configGuardExtension(pi: ExtensionAPI) {
 	const agentDir = join(homedir(), ".pi", "agent");
+	const repeats = new RepeatGuard();
+
+	pi.on("tool_result", async (event) => {
+		if (event.toolName === "write" || event.toolName === "edit") {
+			if (!event.isError) repeats.recordFileChange();
+			return undefined;
+		}
+		const command = (event.input as { command?: unknown }).command;
+		if (event.toolName !== "bash" || typeof command !== "string") return undefined;
+		const output = (event.content ?? [])
+			.map((part) => (part.type === "text" ? part.text : ""))
+			.join("\n");
+		repeats.recordBash(command, Boolean(event.isError), output);
+		return undefined;
+	});
 
 	pi.on("tool_call", async (event, ctx) => {
+		const command = (event.input as { command?: unknown }).command;
+		if (event.toolName === "bash" && typeof command === "string") {
+			const repeated = repeats.check(command);
+			if (repeated) return { block: true, reason: `config-guard: ${repeated}` };
+		}
 		const guard = classifyToolCall(event.toolName, event.input as Record<string, unknown>, { agentDir, cwd: ctx.cwd });
 		if (!guard) return undefined;
 

@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { classifyToolCall, type Guard } from "./index.ts";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+import configGuardExtension, { classifyToolCall, type Guard } from "./index.ts";
 import { snapshotFile } from "./snapshot.ts";
 
 const AGENT = "/home/u/.pi/agent";
@@ -127,5 +129,34 @@ describe("snapshotFile", () => {
 		const b = snapshotFile(file, { dir, now: 1 });
 		expect(a).not.toBe(b);
 		expect(readdirSync(dir)).toHaveLength(2);
+	});
+});
+
+describe("repeat-failure block (extension wiring)", () => {
+	type Handler = (event: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<unknown>;
+	function load() {
+		const handlers: Record<string, Handler> = {};
+		const pi = { on: (name: string, handler: Handler) => (handlers[name] = handler) };
+		configGuardExtension(pi as unknown as ExtensionAPI);
+		return handlers;
+	}
+	const ctx = { cwd: "/home/u/proj", hasUI: false };
+	const bash = (command: string) => ({ toolName: "bash", input: { command } });
+	const failed = (command: string, text: string) => ({ ...bash(command), isError: true, content: [{ type: "text", text }] });
+
+	it("blocks the third unchanged run of a command that failed twice the same way", async () => {
+		const h = load();
+		for (let i = 0; i < 2; i++) {
+			expect(await h.tool_call(bash("pnpm e2e"), ctx)).toBeUndefined();
+			await h.tool_result(failed("pnpm e2e", "1 failed"), ctx);
+		}
+		expect(await h.tool_call(bash("pnpm e2e"), ctx)).toEqual({ block: true, reason: expect.stringMatching(/failed twice/) });
+	});
+
+	it("allows the rerun after an edit", async () => {
+		const h = load();
+		for (let i = 0; i < 2; i++) await h.tool_result(failed("pnpm e2e", "1 failed"), ctx);
+		await h.tool_result({ toolName: "edit", input: { path: "src/a.ts" }, isError: false, content: [] }, ctx);
+		expect(await h.tool_call(bash("pnpm e2e"), ctx)).toBeUndefined();
 	});
 });
