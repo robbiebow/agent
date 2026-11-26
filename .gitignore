@@ -6,6 +6,7 @@ cache/
 archive/
 snapshots/
 retro/
-node_modules/
+node_modules
 *.log
 models-store.json
+bin/
