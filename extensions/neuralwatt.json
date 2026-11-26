@@ -1,0 +1,9 @@
+{
+  "energy": "widget",
+  "quota": "widget",
+  "mcr": "widget",
+  "carbon": "widget",
+  "hideOnOtherProvider": true,
+  "api": "chat-completions",
+  "glyphs": "auto"
+}

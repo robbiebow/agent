@@ -1,0 +1,28 @@
+{
+  "lastChangelogVersion": "1.6.0",
+  "defaultProvider": "neuralwatt",
+  "defaultModel": "nw-flash-flex",
+  "terminal": {
+    "showTerminalProgress": true
+  },
+  "hideThinkingBlock": true,
+  "enabledModels": [
+    "neuralwatt/nw-small-flex",
+    "neuralwatt/nw-flash-flex",
+    "neuralwatt/nw-large-flex",
+    "openrouter/anthropic/claude-opus-5.5",
+    "neuralwatt/kimi-k3.1-pro-flex",
+    "openrouter/anthropic/claude-sonnet-5.5"
+  ],
+  "defaultThinkingLevel": "low",
+  "retry": {
+    "maxRetries": 5
+  },
+  "packages": [
+    "npm:pi-neuralwatt-provider",
+    "npm:modern-web-guidance"
+  ],
+  "extensionChangelogVersions": {
+    "{\"source\":\"npm:pi-neuralwatt-provider\",\"scope\":\"user\"}": "1.19.22"
+  }
+}

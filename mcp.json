@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "chrome-devtools": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "chrome-devtools-mcp@latest",
+        "--headless",
+        "--isolated"
+      ],
+      "exposure": "deferred"
+    },
+    "graphify-mcp": {
+      "command": "/home/robbie/.local/bin/graphify-mcp",
+      "exposure": "deferred",
+      "description": "Query and inspect Graphify knowledge graphs"
+    }
+  }
+}
