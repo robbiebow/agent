@@ -10,3 +10,11 @@ node_modules
 *.log
 models-store.json
 bin/
+
+# Editor and machine-specific state
+*.swp
+trust.json
+
+# Third-party code installed by Pi or other tools
+/git/
+/skills/graphify/

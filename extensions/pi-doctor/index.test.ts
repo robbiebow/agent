@@ -218,4 +218,22 @@ describe("collectSnapshot", () => {
       { extension: "tested", file: "tsconfig.json", path: root, exists: true },
     ]);
   });
+
+  it("resolves relative pinned paths against the extension directory", () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-doctor-"));
+    const extension = join(root, "extensions", "tested");
+    mkdirSync(extension, { recursive: true });
+    mkdirSync(join(root, "install"));
+    writeFileSync(
+      join(extension, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { paths: { a: ["../../install/*"], b: ["../../gone/*"] } } }),
+    );
+    writeFileSync(join(extension, "vitest.config.ts"), 'new URL("../../gone/index.js", import.meta.url)');
+
+    expect(collectSnapshot(root, []).pinnedPaths).toEqual([
+      { extension: "tested", file: "tsconfig.json", path: "../../install/*", exists: true },
+      { extension: "tested", file: "tsconfig.json", path: "../../gone/*", exists: false },
+      { extension: "tested", file: "vitest.config.ts", path: "../../gone/index.js", exists: false },
+    ]);
+  });
 });

@@ -11,7 +11,7 @@
       "exposure": "deferred"
     },
     "graphify-mcp": {
-      "command": "/home/robbie/.local/bin/graphify-mcp",
+      "command": "graphify-mcp",
       "exposure": "deferred",
       "description": "Query and inspect Graphify knowledge graphs"
     }

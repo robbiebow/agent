@@ -7,7 +7,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 export type Level = "PASS" | "WARN" | "FAIL";
@@ -272,18 +272,18 @@ function pinnedPathsIn(extensionsDir: string, extension: string) {
   const found: { extension: string; file: string; path: string; exists: boolean }[] = [];
   const add = (file: string, path: string) => {
     const target = path.replace(/\/\*$/, "");
-    found.push({ extension, file, path, exists: existsSync(target) });
+    found.push({ extension, file, path, exists: existsSync(resolve(extensionsDir, extension, target)) });
   };
   const tsconfig = readOptional(join(extensionsDir, extension, "tsconfig.json"));
   const paths = (parseJson(tsconfig ?? "") as { compilerOptions?: { paths?: Record<string, unknown> } } | undefined)
     ?.compilerOptions?.paths;
   for (const targets of Object.values(paths ?? {})) {
     for (const target of Array.isArray(targets) ? targets : []) {
-      if (typeof target === "string" && target.startsWith("/")) add("tsconfig.json", target);
+      if (typeof target === "string" && /^\.{0,2}\//.test(target)) add("tsconfig.json", target);
     }
   }
   const vitest = readOptional(join(extensionsDir, extension, "vitest.config.ts"));
-  for (const match of vitest?.matchAll(/["'](\/[^"']+)["']/g) ?? []) add("vitest.config.ts", match[1]);
+  for (const match of vitest?.matchAll(/["'](\.{0,2}\/[^"']+)["']/g) ?? []) add("vitest.config.ts", match[1]);
   return found;
 }
 
