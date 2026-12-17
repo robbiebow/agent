@@ -14,20 +14,23 @@
  *   /agent-models apply --project   # also include .pi/agents in the cwd
  *
  * Selection policy:
- *   - **Auth-aware**: Only selects models from providers with configured auth.
- *     Check `/auth` status before running. If no providers are authenticated,
- *     assignments are skipped with a warning.
- *   - Provider preference: Neuralwatt, then Anthropic direct, then OpenRouter.
- *   - Quality first for gatekeeping and management (milestone-gate, reviewer):
- *     the frontier Claude model wins, served direct from Anthropic before any
- *     OpenRouter resale.
- *   - Delivery and recon roles (builder, tester, refiner, scout, worker) pin
- *     Neuralwatt tracking aliases `nw-{small,flash,large}-flex`, so a catalogue
- *     refresh never strands them on a retired family name.
- *   - Flex variants are preferred: same model, lower cost, slightly slower.
- *   - Delivery/recon roles fall back to cheaper Neuralwatt tiers.
- *   - Reasoning requirements: gates and planner require reasoning capability,
- *     delivery/recon roles are flexible and adapt to available models.
+ *   - **Neuralwatt-only**: every assignment comes from the `neuralwatt`
+ *     provider. Other providers in the catalogue (Anthropic, OpenRouter, ...)
+ *     are never selected, and exact non-Neuralwatt `enabledModels` entries are
+ *     pruned.
+ *   - **Auth-aware**: Neuralwatt must be authenticated. If it is not, no
+ *     assignments are made and the command warns.
+ *   - Quality first for gatekeeping and management (milestone-gate, reviewer,
+ *     planner): the large Neuralwatt flex tier (`nw-large-flex`) wins.
+ *   - Delivery and recon roles pin Neuralwatt tracking aliases
+ *     `nw-{small,flash,large}-flex`, so a catalogue refresh never strands them
+ *     on a retired family name.
+ *   - **Flex variants are preferred**: same model, lower cost, slightly slower.
+ *   - `builder` uses **Inkling 2 Mini** for small, well-defined coding tasks
+ *     such as writing discrete code to pass pre-written tests. It is cheaper
+ *     and better at that job than the Qwen-tier models.
+ *   - Reasoning requirements: gates and planner require reasoning capability;
+ *     delivery/recon roles are flexible within Neuralwatt.
  *
  * Edit ROLE_POLICIES to tune the team. Preferences are ordered glob patterns
  * (`provider/model`, `*` allowed). The first available match wins; when nothing
@@ -48,6 +51,9 @@ const USER_AGENTS_DIR = join(AGENT_DIR, "agents");
 const SETTINGS_PATH = join(AGENT_DIR, "settings.json");
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+/** The only provider this extension assigns models from. */
+export const NEURALWATT_PROVIDER = "neuralwatt";
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = [
   "off",
@@ -136,83 +142,78 @@ export interface EnabledModelsSync {
 /**
  * Role policy table.
  *
- * Order within `preferences` encodes priority. Delivery and recon roles pin
- * Neuralwatt tracking aliases; the gates keep the frontier models.
+ * Every preference is Neuralwatt-only. Ordering encodes priority: tracking
+ * aliases first (stable across catalogue refreshes), `-flex` before standard
+ * twins (same model, lower cost), and Inkling 2 Mini ahead of Qwen for small,
+ * well-defined coding work.
  */
 export const ROLE_POLICIES: Record<string, RolePolicy> = {
   "milestone-gate": {
     intent: "gatekeeping",
     qualityFirst: true,
     preferences: [
-      "anthropic/claude-opus-*",
-      "openrouter/anthropic/claude-opus-*",
+      "neuralwatt/nw-large-flex",
+      "neuralwatt/kimi-k3.1-pro-flex",
+      "neuralwatt/glm-5.3-flex",
     ],
     thinkingLevel: "medium",
     requiresReasoning: true,
-    rationale: "Final milestone gate: absolute quality, direct from Anthropic before any resale.",
+    rationale: "Final milestone gate: the best Neuralwatt reasoning tier, on its flex endpoint.",
   },
   reviewer: {
     intent: "management",
     qualityFirst: true,
     preferences: [
-      "anthropic/claude-sonnet-*",
-      "anthropic/claude-opus-*",
-      "openrouter/anthropic/claude-sonnet-*",
-      "openrouter/anthropic/claude-opus-*",
+      "neuralwatt/nw-large-flex",
+      "neuralwatt/kimi-k3.1-pro-flex",
+      "neuralwatt/glm-5.3-flex",
     ],
     thinkingLevel: "medium",
     requiresReasoning: true,
-    rationale: "Management review: Sonnet-quality or better, direct from Anthropic first.",
+    rationale: "Management review: the best Neuralwatt reasoning tier, on its flex endpoint.",
   },
   planner: {
     intent: "management",
     qualityFirst: true,
     preferences: [
-      "neuralwatt/kimi-k3.1-pro-flex",
-      "neuralwatt/kimi-k3.1-pro",
       "neuralwatt/nw-large-flex",
-      "neuralwatt/nw-large",
+      "neuralwatt/kimi-k3.1-pro-flex",
       "neuralwatt/glm-5.3-flex",
-      "neuralwatt/glm-5.3",
-      "anthropic/claude-sonnet-*",
-      "openrouter/anthropic/claude-sonnet-*",
     ],
     thinkingLevel: "medium",
     requiresReasoning: true,
     minContextWindow: 200_000,
-    rationale: "Management planning: strongest Neuralwatt reasoning with deep context, then Anthropic direct.",
+    rationale: "Management planning: strongest Neuralwatt flex reasoning with deep context.",
   },
   builder: {
     intent: "delivery",
     preferences: [
+      "neuralwatt/inkling-2-mini",
       "neuralwatt/nw-small-flex",
-      "neuralwatt/nw-large-flex",
-      "anthropic/claude-sonnet-*",
-      "openrouter/anthropic/claude-sonnet-*",
+      "neuralwatt/nw-flash-flex",
     ],
     thinkingLevel: "low",
     requiresReasoning: false,
-    rationale: "Green-step coding: capable Neuralwatt flex workhorse, then Claude for complex implementations.",
+    rationale:
+      "Green-step coding against pre-written tests: Inkling 2 Mini is cheaper and better than Qwen at small, well-defined tasks; flex workhorses are the fallback.",
   },
   tester: {
     intent: "delivery",
+    qualityFirst: true,
     preferences: [
       "neuralwatt/nw-large-flex",
-      "neuralwatt/nw-small-flex",
-      "anthropic/claude-sonnet-*",
-      "openrouter/anthropic/claude-sonnet-*",
+      "neuralwatt/nw-flash-flex",
     ],
     thinkingLevel: "low",
     requiresReasoning: false,
-    rationale: "Red-step test design: reasoning-capable Neuralwatt flex for thorough test coverage, fallback to Claude.",
+    rationale: "Red-step test design: reasoning-capable Neuralwatt flex for thorough test coverage.",
   },
   refiner: {
     intent: "delivery",
+    qualityFirst: true,
     preferences: [
       "neuralwatt/nw-large-flex",
-      "neuralwatt/nw-small-flex",
-      "anthropic/claude-sonnet-*",
-      "openrouter/anthropic/claude-sonnet-*",
+      "neuralwatt/nw-flash-flex",
     ],
     thinkingLevel: "low",
     requiresReasoning: false,
@@ -236,7 +237,7 @@ export const ROLE_POLICIES: Record<string, RolePolicy> = {
     ],
     thinkingLevel: "low",
     requiresReasoning: false,
-    rationale: "General-purpose tasks outside TDD roles: cheap, long-context, handles varied skill work efficiently.",
+    rationale: "General-purpose tasks outside TDD roles: cheap, long-context Neuralwatt flex.",
   },
 };
 
@@ -326,20 +327,20 @@ export function matchModelPattern(pattern: string, provider: string, modelId: st
 type QualityRule = { pattern: RegExp; score: number };
 
 const FAMILY_QUALITY: readonly QualityRule[] = [
-  { pattern: /claude-opus/, score: 10 },
-  { pattern: /claude-sonnet/, score: 9 },
   { pattern: /deepseek.*pro/, score: 8.5 },
   { pattern: /kimi-k3\.1-pro/, score: 8.5 },
   { pattern: /kimi-k3-pro/, score: 8.5 },
-  { pattern: /nw-large/, score: 8 },
-  { pattern: /nw-small/, score: 7 },
+  // nw-large is the large-tier tracking alias (currently Kimi K3.1 Pro).
+  { pattern: /nw-large/, score: 8.5 },
   { pattern: /glm-5\.3-flash/, score: 6 },
   { pattern: /glm-5\.3/, score: 8 },
   { pattern: /mimo-v2\.6-pro/, score: 7.5 },
-  { pattern: /claude-haiku/, score: 7.5 },
+  // Inkling 2 Mini beats the Qwen tier on small, well-defined coding tasks.
+  { pattern: /inkling/, score: 7.5 },
   { pattern: /qwen-3\.8/, score: 7 },
   { pattern: /qwen3\.6/, score: 7 },
   { pattern: /ripple/, score: 7 },
+  { pattern: /nw-small/, score: 7 },
   { pattern: /deepseek.*flash/, score: 6.5 },
   { pattern: /gemma/, score: 6 },
   { pattern: /nw-flash/, score: 6 },
@@ -374,16 +375,11 @@ function blendedCost(model: ModelInfo): number {
   return input * 0.3 + output * 0.7;
 }
 
-function providerRank(provider: string): number {
-  if (provider === "neuralwatt") return 0;
-  if (provider === "anthropic") return 1;
-  if (provider === "openrouter") return 2;
-  return 3;
-}
-
 function isEligibleForChat(model: ModelInfo, policy: RolePolicy): boolean {
-  // OpenRouter exposes async batch endpoints as `:batch`; they are cheaper but
-  // cannot serve an interactive subagent, so they never participate in selection.
+  // Neuralwatt-only: every other provider in the catalogue is out of scope.
+  if (model.provider !== NEURALWATT_PROVIDER) return false;
+  // Async batch endpoints are cheaper but cannot serve an interactive
+  // subagent, so they never participate in selection.
   if (/:(?:batch)$/i.test(model.id)) return false;
   if (qualityScore(model) <= 0) return false;
   if (!(typeof model.contextWindow === "number" && model.contextWindow > 0)) return false;
@@ -408,15 +404,12 @@ function compareForPreference(a: ModelInfo, b: ModelInfo): number {
   );
 }
 
-function compareForFallback(policy: RolePolicy) {
+function compareForFallback(_policy: RolePolicy) {
+  // Every eligible model is Neuralwatt, so provider ranking is moot; the best
+  // available quality wins, then the usual version/flex/cost tie-breaks.
   return (a: ModelInfo, b: ModelInfo): number => {
-    const providerOrder = policy.qualityFirst
-      ? qualityScore(b) - qualityScore(a)
-      : providerRank(a.provider) - providerRank(b.provider);
     return (
-      providerOrder ||
       qualityScore(b) - qualityScore(a) ||
-      providerRank(a.provider) - providerRank(b.provider) ||
       primaryVersion(b) - primaryVersion(a) ||
       flexRank(b) - flexRank(a) ||
       blendedCost(a) - blendedCost(b) ||
@@ -442,6 +435,7 @@ export function selectModel(
   if (options?.authedProviders && options.authedProviders.size === 0) {
     return undefined;
   }
+  // Neuralwatt-only by construction (see isEligibleForChat).
   let eligible = models.filter((model) => isEligibleForChat(model, policy));
   if (options?.authedProviders) {
     eligible = eligible.filter((model) => options.authedProviders!.has(model.provider));
@@ -559,6 +553,8 @@ function isPresent(
   if (!agentModel) return false;
   const parsed = parseModelRef(agentModel);
   if (!parsed) return false;
+  // A non-Neuralwatt pin is always out of policy, even if that provider works.
+  if (parsed.provider !== NEURALWATT_PROVIDER) return false;
   // If availableProviders is specified, the model must be from an available provider.
   if (availableProviders && availableProviders.size > 0) {
     if (!availableProviders.has(parsed.provider)) return false;
@@ -783,7 +779,8 @@ export function syncEnabledModels(
       if (!matchesAnything) keptGlobs.push(entry);
       continue;
     }
-    if (hasAvailableExact(entry, models)) {
+    const parsed = parseModelRef(entry);
+    if (parsed?.provider === NEURALWATT_PROVIDER && hasAvailableExact(entry, models)) {
       next.push(entry);
     } else {
       dropped.push(entry);
@@ -793,7 +790,7 @@ export function syncEnabledModels(
   const added: string[] = [];
   for (const ref of requiredRefs) {
     const parsed = parseModelRef(ref);
-    if (!parsed) continue;
+    if (!parsed || parsed.provider !== NEURALWATT_PROVIDER) continue;
     const needed = formatModelRef(parsed.provider, parsed.modelId);
     const covered = next.some((entry) =>
       matchModelPattern(entry, parsed.provider, parsed.modelId),
@@ -805,43 +802,6 @@ export function syncEnabledModels(
   }
 
   return { next, dropped, added, keptGlobs };
-}
-
-export interface EnabledModelsPrune {
-  next: string[];
-  /** Exact entries removed because the same model has a cheaper `-flex` twin. */
-  dropped: string[];
-}
-
-/**
- * Drop standard (non-flex) Neuralwatt entries whose `-flex` twin is available.
- *
- * The flex twin is the same model at lower cost and slightly higher latency, so
- * an accidental pick of the standard variant is pure waste. Entries for other
- * providers, `-flex` entries, and globs are always kept, as is a standard entry
- * with no flex twin in the catalogue.
- */
-export function pruneStandardTwins(
-  enabledModels: readonly string[],
-  models: readonly ModelInfo[],
-): EnabledModelsPrune {
-  const available = new Set(models.map((model) => `${model.provider}/${model.id}`));
-  const next: string[] = [];
-  const dropped: string[] = [];
-
-  for (const entry of enabledModels) {
-    if (next.includes(entry)) continue;
-    const parsed = entry.includes("*") ? undefined : parseModelRef(entry);
-    const isStandardNeuralwatt =
-      parsed?.provider === "neuralwatt" && !parsed.modelId.endsWith("-flex");
-    if (isStandardNeuralwatt && available.has(`neuralwatt/${parsed.modelId}-flex`)) {
-      dropped.push(entry);
-      continue;
-    }
-    next.push(entry);
-  }
-
-  return { next, dropped };
 }
 
 // ---------------------------------------------------------------------------
@@ -875,22 +835,21 @@ export function formatReview(
     appliedChanges?: number;
     rejectedChanges?: number;
     errors?: readonly string[];
-    twins?: EnabledModelsPrune;
   },
 ): string {
   const lines: string[] = [];
   lines.push("## Subagent model review", "");
-  lines.push("| Agent | Role | Current | Recommended | Status |");
-  lines.push("|---|---|---|---|---|");
+  lines.push("| Agent | Role | Current | Recommended | Reason | Status |");
+  lines.push("|---|---|---|---|---|---|");
   for (const assignment of plan) {
     lines.push(
-      `| ${assignment.agent} | ${assignment.intent} | ${currentLabel(assignment)} | ${assignment.recommended} | ${statusLabel(assignment)} |`,
+      `| ${assignment.agent} | ${assignment.intent} | ${currentLabel(assignment)} | ${assignment.recommended} | ${assignment.rationale} | ${statusLabel(assignment)} |`,
     );
   }
 
   lines.push("");
   lines.push(
-    "Policy: provider preference is Neuralwatt, then OpenRouter; quality first for gatekeeping/management (frontier reasoning), delivery/recon roles pin Neuralwatt tracking aliases (nw-{small,flash,large}-flex); flex variants preferred (same model, lower cost, slightly slower), and a standard Neuralwatt twin is pruned from enabledModels while its flex twin exists.",
+    "Policy: Neuralwatt-only, flex-first; assignments and reasons come from ROLE_POLICIES in index.ts — edit it to tune the team.",
   );
 
   lines.push("");
@@ -906,9 +865,6 @@ export function formatReview(
   }
   if (sync.dropped.length === 0 && sync.added.length === 0) {
     lines.push("- in sync");
-  }
-  if (options.twins && options.twins.dropped.length > 0) {
-    lines.push(`- pruned (flex twin is cheaper): ${options.twins.dropped.join(", ")}`);
   }
 
   if (options.errors && options.errors.length > 0) {
@@ -1045,6 +1001,12 @@ export default function agentModelsExtension(pi: ExtensionAPI) {
       }
 
       const availableProviders = new Set(availableProvidersArray);
+      if (!availableProviders.has(NEURALWATT_PROVIDER)) {
+        ctx.ui.notify(
+          "Neuralwatt is not authenticated; agent-models only assigns Neuralwatt models. Log in with /auth.",
+          "warning",
+        );
+      }
       const plan = planAgentAssignments(agents, models, ROLE_POLICIES, availableProviders);
       const proposed = plan.filter(
         (assignment) => assignment.changed && assignment.status !== "unmanaged",
@@ -1126,9 +1088,6 @@ export default function agentModelsExtension(pi: ExtensionAPI) {
         : [];
       const required = subcommand === "apply" ? effectiveRefs(plan, resolved) : requiredRefs(plan);
       const sync = syncEnabledModels(enabledModels, models, required);
-      const twins = pruneStandardTwins(sync.next, models);
-      sync.next = twins.next;
-      sync.dropped = [...sync.dropped, ...twins.dropped];
 
       const errors: string[] = [];
       let applied = false;
@@ -1184,7 +1143,6 @@ export default function agentModelsExtension(pi: ExtensionAPI) {
         appliedChanges,
         rejectedChanges,
         errors,
-        twins,
       });
       pi.sendMessage(
         { customType: "agent-models", content: report, display: true },

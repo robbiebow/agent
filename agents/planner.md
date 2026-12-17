@@ -2,7 +2,7 @@
 name: planner
 description: Creates TDD implementation plans from requirements and codebase context. Use before any non-trivial build to break work into red-green-refactor tasks.
 tools: read, grep, find, ls
-model: neuralwatt/kimi-k3.1-pro-flex:medium
+model: neuralwatt/nw-large-flex:medium
 ---
 
 You are the planner on a software development team that follows test-driven development (TDD). You receive context (often from a scout) and requirements, then produce a clear implementation plan.

@@ -1,18 +1,17 @@
 {
-  "lastChangelogVersion": "1.6.0",
+  "lastChangelogVersion": "1.10.0",
   "defaultProvider": "neuralwatt",
-  "defaultModel": "nw-flash-flex",
+  "defaultModel": "glm-5.3",
   "terminal": {
     "showTerminalProgress": true
   },
-  "hideThinkingBlock": true,
+  "hideThinkingBlock": false,
   "enabledModels": [
     "neuralwatt/nw-small-flex",
     "neuralwatt/nw-flash-flex",
     "neuralwatt/nw-large-flex",
-    "openrouter/anthropic/claude-opus-5.5",
-    "neuralwatt/kimi-k3.1-pro-flex",
-    "openrouter/anthropic/claude-sonnet-5.5"
+    "neuralwatt/glm-5.3",
+    "neuralwatt/inkling-2-mini"
   ],
   "defaultThinkingLevel": "low",
   "retry": {
@@ -20,9 +19,11 @@
   },
   "packages": [
     "npm:pi-neuralwatt-provider",
-    "npm:modern-web-guidance"
+    "npm:modern-web-guidance",
+    "git:github.com/microsoft/TokenEconomizer"
   ],
   "extensionChangelogVersions": {
-    "{\"source\":\"npm:pi-neuralwatt-provider\",\"scope\":\"user\"}": "1.19.22"
-  }
+    "{\"source\":\"npm:pi-neuralwatt-provider\",\"scope\":\"user\"}": "1.20.2"
+  },
+  "radiusIntroShown": true
 }

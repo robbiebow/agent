@@ -5,5 +5,21 @@
   "carbon": "widget",
   "hideOnOtherProvider": true,
   "api": "chat-completions",
-  "glyphs": "auto"
+  "glyphs": "auto",
+  "modelOverrides": {
+    "ergo": {
+      "thinkingLevelMap": {
+        "off": "none",
+        "minimal": "minimal",
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
+      "compat": {
+        "supportsReasoningEffort": true
+      }
+    }
+  }
 }

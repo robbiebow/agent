@@ -1,10 +1,11 @@
 # agent-models
 
-Role-aware model management for the TDD subagent team.
+Neuralwatt-only model management for the TDD subagent team.
 
 `/agent-models` reviews each subagent's `model:` frontmatter against a role
 policy and keeps `~/.pi/agent/settings.json` → `enabledModels` in sync with the
-models the team actually uses.
+models the team actually uses. Every assignment comes from the `neuralwatt`
+provider; no other provider is ever selected.
 
 ## Commands
 
@@ -24,75 +25,63 @@ change. Rejected changes keep the agent's current model, and `enabledModels` is
 synced from the models the team ends up using. Without a UI (print/RPC) or with
 `--yes`, every change is accepted.
 
-`apply` snapshots each changed agent file and `settings.json` to `~/.pi/agent/snapshots` (last 10 per file) and writes atomically.
+`apply` snapshots each changed agent file and `settings.json` to
+`~/.pi/agent/snapshots` (last 10 per file) and writes atomically.
 It never touches agents without a role policy.
 
 ## Policy
 
-The extension **checks which providers are logged in** (via `/auth`) and only
-selects models from authenticated providers. If no providers are logged in, it
-will warn and skip model assignments.
-
-Provider preference is **Neuralwatt → Anthropic direct → OpenRouter**. For
-delivery/recon roles that order is absolute. For quality-first gates it breaks
-ties between equally good models: quality still wins, then the preferred
-provider.
-
-Quality still comes first for the gates:
-
-1. **Gatekeeping and management keep frontier quality.** `milestone-gate` stays on
-   Claude Opus-class models and `reviewer` on Sonnet-class models, served direct
-   from Anthropic before the OpenRouter resale. `planner` uses the strongest
-   Neuralwatt reasoning model, then Anthropic direct. If the frontier model is
-   unavailable, the best-quality Neuralwatt model is used.
-2. **Delivery and recon roles pin Neuralwatt tracking aliases** — `nw-large-flex`,
-   `nw-small-flex`, `nw-flash-flex` — not named model families. Each alias points
-   at the current model in its tier, so a catalogue refresh never strands
-   `builder`, `tester`, `refiner`, `scout` or `worker` on a retired family name.
-   This is the rule for those roles, enforced by a unit test.
-3. **Flex variants win over their standard twins** — same model, lower cost,
-   slightly slower. Every alias is the flex twin.
-4. Cheaper Neuralwatt tiers handle `builder`, `tester`, `refiner`, `scout`,
-   `worker`.
-5. Non-interactive `:batch` endpoints and decision-only models (`clef`) are
+1. **Neuralwatt only.** Selection filters to `provider === "neuralwatt"`. If the
+   catalogue also contains Anthropic, OpenRouter, or anything else, it is
+   ignored. A non-Neuralwatt pin in an agent file is reported as
+   `unavailable → fix`. Exact non-Neuralwatt entries are pruned from
+   `enabledModels`.
+2. **Neuralwatt auth is required.** If Neuralwatt is not logged in (`/auth`), no
+   assignments are made and the command warns.
+3. **Flex variants win for assignments.** `-flex` is the same model at lower
+   cost and slightly higher latency, so it is preferred when assigning models
+   to agents. Standard (non-flex) entries in `enabledModels` are never removed
+   just for having a flex twin — they may be in active use (e.g. as the
+   session default model).
+4. **Tracking aliases for stability.** Delivery and recon roles pin
+   `nw-small-flex`, `nw-flash-flex`, and `nw-large-flex`, so a catalogue refresh
+   never strands them on a retired family name. Quality-first roles also lead
+   with `nw-large-flex`.
+5. **Inkling 2 Mini for small, well-defined coding.** `builder` leads with
+   `neuralwatt/inkling-2-mini`: it is cheaper than the Qwen tier and better at
+   discrete code changes that must make pre-written tests pass. Flex workhorses
+   are the fallback.
+6. Non-interactive `:batch` endpoints and decision-only models (`clef`) are
    excluded from selection.
 
 Current assignments:
 
 | Agent | Model | Thinking | Reasoning |
 |---|---|---|---|
-| milestone-gate | `anthropic/claude-opus-5.5` | medium | required |
-| reviewer | `anthropic/claude-sonnet-5.5` | medium | required |
-| planner | `neuralwatt/kimi-k3.1-pro-flex` | medium | required |
-| builder | `neuralwatt/nw-small-flex` | low | optional |
+| milestone-gate | `neuralwatt/nw-large-flex` | medium | required |
+| reviewer | `neuralwatt/nw-large-flex` | medium | required |
+| planner | `neuralwatt/nw-large-flex` | medium | required |
+| builder | `neuralwatt/inkling-2-mini` | low | optional |
 | tester | `neuralwatt/nw-large-flex` | low | optional |
 | refiner | `neuralwatt/nw-large-flex` | low | optional |
 | scout | `neuralwatt/nw-flash-flex` | off | optional |
 | worker | `neuralwatt/nw-flash-flex` | low | optional |
 
-The extension adapts to your authenticated providers:
-
-- If only **Neuralwatt** is logged in, all roles use Neuralwatt models.
-- If only **Anthropic** is logged in, gates use Anthropic direct, others fall
-  back to best available.
-- If only **OpenRouter** is logged in, gates use OpenRouter's Anthropic models.
-- If **multiple providers** are logged in, the preference order applies.
-
 Edit `ROLE_POLICIES` in `index.ts` to tune the team. Preferences are ordered
-globs (`provider/model`, `*` allowed); the first available match wins. If none
-match, the best-quality Neuralwatt model is used (quality-first policies fall
-back on absolute quality instead).
+globs (`provider/model`, `*` allowed); the first available Neuralwatt match wins.
+If none match, the best-quality Neuralwatt model is used.
 
 ## enabledModels sync
 
 - Drops exact entries whose model is no longer in the catalogue.
+- Drops exact entries from providers other than Neuralwatt.
 - Adds every model assigned to an agent if not already covered.
 - Keeps glob entries, warning about globs that currently match nothing.
 - Deduplicates and preserves order.
+- Keeps standard (non-flex) Neuralwatt entries even when their `-flex` twin
+  exists.
 
-This is what keeps subagent models selectable after a catalogue refresh. The
-Neuralwatt provider refreshes its own catalogue in the background; run
-`/agent-models apply` after a catalogue refresh or policy change.
+Run `/agent-models apply` after a catalogue refresh or policy change.
 
 ## Development
 
@@ -102,15 +91,14 @@ npm test
 npm run typecheck
 ```
 
-84 unit tests cover parsing, glob matching, role policies, provider preference
-(Neuralwatt → Anthropic → OpenRouter), quality/version/flex ordering, batch
-exclusion, authenticated provider filtering, frontmatter edits, assignment
-planning, accept/reject/amend decisions, `enabledModels` sync, and report
-rendering.
+78 unit tests cover parsing, glob matching, Neuralwatt-only role policies, flex/version/cost ordering, Inkling-over-Qwen ranking, batch and
+classifier exclusion, authenticated-provider filtering, frontmatter edits,
+assignment planning, accept/reject/amend decisions, `enabledModels` sync
+(keeping standard variants), and report rendering.
 
 ## Notes
 
 - Agents are discovered fresh per subagent call, so `apply` takes effect
   immediately for new delegations. Run `/reload` after editing this extension.
 - The extension uses `ctx.modelRegistry.getAll()`; it sees the same catalogue as
-  `/model`.
+  `/model`, then filters it to Neuralwatt.

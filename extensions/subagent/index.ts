@@ -36,7 +36,7 @@ import {
 	mapWithConcurrencyLimit,
 	truncateParallelOutput,
 } from "./results.ts";
-import { SubagentProgressTracker, formatSubagentStatus } from "./status.ts";
+import { SubagentProgressTracker, formatSubagentStatus, type SubagentProgress } from "./status.ts";
 
 const MAX_PARALLEL_TASKS = 8;
 const MAX_CONCURRENCY = 4;
@@ -217,10 +217,17 @@ function getPiInvocation(args: string[]): { command: string; args: string[] } {
 
 type OnUpdateCallback = (partial: AgentToolResult<SubagentDetails>) => void;
 
-type WorkerLifecycle = { started: () => void; ended: () => void };
+type WorkerLifecycle = {
+	started: (worker: { agent: string; model?: string }) => string;
+	progress: (token: string, info: { model?: string; turns: number }) => void;
+	ended: (token: string) => void;
+};
 
-function formatStatusText(theme: { fg: (color: any, text: string) => string }, progress: SubagentProgressTracker): string | undefined {
-	const text = formatSubagentStatus(progress.snapshot());
+function formatStatusText(
+	theme: { fg: (color: any, text: string) => string },
+	progress: SubagentProgress,
+): string | undefined {
+	const text = formatSubagentStatus(progress);
 	if (!text) return undefined;
 	return theme.fg("accent", "\u25c6 ") + theme.fg("muted", text);
 }
@@ -293,6 +300,7 @@ async function runSingleAgent(
 	};
 
 	let workerStarted = false;
+	let workerToken: string | undefined;
 
 	try {
 		if (agent.systemPrompt.trim()) {
@@ -313,7 +321,7 @@ async function runSingleAgent(
 				stdio: ["ignore", "pipe", "pipe"],
 			});
 			workerStarted = true;
-			lifecycle?.started();
+			workerToken = lifecycle?.started({ agent: agentName, model }) || undefined;
 			let buffer = "";
 
 			const processLine = (line: string) => {
@@ -340,9 +348,14 @@ async function runSingleAgent(
 							currentResult.usage.cost += usage.cost?.total || 0;
 							currentResult.usage.contextTokens = usage.totalTokens || 0;
 						}
-						if (!currentResult.model && msg.model) currentResult.model = msg.model;
+						if (msg.model) currentResult.model = msg.model;
 						if (msg.stopReason) currentResult.stopReason = msg.stopReason;
 						if (msg.errorMessage) currentResult.errorMessage = msg.errorMessage;
+						if (workerToken)
+							lifecycle?.progress(workerToken, {
+								model: currentResult.model,
+								turns: currentResult.usage.turns,
+							});
 					}
 					emitUpdate();
 				}
@@ -390,7 +403,7 @@ async function runSingleAgent(
 		if (wasAborted) throw new Error("Subagent was aborted");
 		return currentResult;
 	} finally {
-		if (workerStarted) lifecycle?.ended();
+		if (workerStarted && workerToken) lifecycle?.ended(workerToken);
 		if (tmpPromptPath)
 			try {
 				fs.unlinkSync(tmpPromptPath);
@@ -437,14 +450,24 @@ const SubagentParams = Type.Object({
 
 export default function (pi: ExtensionAPI) {
 	const tracker = new SubagentProgressTracker();
+	let statusTimer: ReturnType<typeof setInterval> | undefined;
+
+	const stopStatusTimer = () => {
+		if (statusTimer) {
+			clearInterval(statusTimer);
+			statusTimer = undefined;
+		}
+	};
 
 	pi.on("session_start", (_event, ctx) => {
 		tracker.clear();
+		stopStatusTimer();
 		ctx.ui.setStatus("subagent", undefined);
 	});
 
 	pi.on("session_shutdown", (_event, ctx) => {
 		tracker.clear();
+		stopStatusTimer();
 		ctx.ui.setStatus("subagent", undefined);
 	});
 
@@ -485,7 +508,17 @@ export default function (pi: ExtensionAPI) {
 
 			const publishStatus = () => {
 				if (!ctx.hasUI) return;
-				ctx.ui.setStatus("subagent", formatStatusText(ctx.ui.theme, tracker));
+				const progress = tracker.snapshot();
+				ctx.ui.setStatus("subagent", formatStatusText(ctx.ui.theme, progress));
+				if (progress.running > 0) {
+					// Keep elapsed time ticking while workers run.
+					if (!statusTimer) {
+						statusTimer = setInterval(() => publishStatus(), 1000);
+						statusTimer.unref?.();
+					}
+				} else {
+					stopStatusTimer();
+				}
 			};
 			const beginRun = (total: number) => {
 				tracker.begin(toolCallId, total);
@@ -496,12 +529,17 @@ export default function (pi: ExtensionAPI) {
 				publishStatus();
 			};
 			const lifecycle: WorkerLifecycle = {
-				started: () => {
-					tracker.workerStarted(toolCallId);
+				started: (worker) => {
+					const token = tracker.workerStarted(toolCallId, worker);
+					publishStatus();
+					return token;
+				},
+				progress: (token, info) => {
+					tracker.workerUpdate(toolCallId, token, info);
 					publishStatus();
 				},
-				ended: () => {
-					tracker.workerEnded(toolCallId);
+				ended: (token) => {
+					tracker.workerEnded(toolCallId, token);
 					publishStatus();
 				},
 			};

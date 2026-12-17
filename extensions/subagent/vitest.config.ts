@@ -5,7 +5,7 @@ export default defineConfig({
   test: { pool: "forks" },
   resolve: {
     alias: {
-      "@earendil-works/pi-coding-agent": "/home/robbie/.pi/agent/install/releases/1.5.2/node_modules/@earendil-works/pi-coding-agent/dist/index.js",
+      "@earendil-works/pi-coding-agent": "/home/robbie/.pi/agent/install/releases/1.10.0/node_modules/@earendil-works/pi-coding-agent/dist/index.js",
     },
   },
 });

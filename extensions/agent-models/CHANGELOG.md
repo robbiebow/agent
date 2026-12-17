@@ -1,5 +1,37 @@
 # agent-models Extension Updates
 
+## Rewrite: Neuralwatt-only, flex-first, Inkling for well-defined coding
+
+`/agent-models` no longer considers Anthropic or OpenRouter. Selection is
+filtered to `provider === "neuralwatt"` in `isEligibleForChat`, so a frontier
+Claude in the catalogue can never win a preference or fallback. Non-Neuralwatt
+agent pins are reported as unavailable and replaced; exact non-Neuralwatt
+`enabledModels` entries are pruned.
+
+Policy changes:
+
+- Flex variants are preferred over their standard twins (`-flex` tie-break),
+  and standard Neuralwatt entries are pruned from `enabledModels` while a flex
+  twin exists.
+- `builder` now leads with `neuralwatt/inkling-2-mini`. It is cheaper than the
+  Qwen tier and better at small, well-defined coding tasks such as writing
+  discrete code to pass pre-written tests. The quality table ranks Inkling above
+  Qwen for fallback selection too.
+- Gates, reviewer, and planner lead with `nw-large-flex` (the large-tier
+  tracking alias) at medium thinking; tester and refiner stay on
+  `nw-large-flex` at low; scout and worker stay on `nw-flash-flex`.
+- Anthropic/OpenRouter provider ranking, frontier-quality rules, and the
+  provider tie-breaks were removed.
+- The command warns when Neuralwatt is not authenticated instead of silently
+  falling back to another provider.
+
+Also fixed `tsconfig.json`, whose `@earendil-works/*` path still pointed at the
+1.5.2 install and broke `npm run typecheck`.
+
+Tests: 81 passing (`npm test`), typecheck clean.
+
+---
+
 ## Fix: detached `getProviderAuthStatus` crashed the command
 
 `/agent-models` passed `ctx.modelRegistry.getProviderAuthStatus` around as a bare
